@@ -3365,66 +3365,80 @@ fn draw_list_picker_preview(
             }
             // Grid collage from locally cached/decoded images when available.
             let cols: u16 = if inner.width >= 28 { 2 } else { 1 };
-            let rows_visible = if inner.height >= 12 { 2u16 } else { 1u16 };
+            let rows_visible: u16 = if inner.height >= 12 { 2 } else { 1 };
             let cell_w = inner.width / cols;
-            let cell_h = (inner.height.saturating_sub(1)) / rows_visible;
+            let cell_h = inner.height / rows_visible;
             let max_items = (cols * rows_visible) as usize;
             let mut shown = 0usize;
             for (i, (title, thumb)) in value.iter().take(max_items).enumerate() {
                 let col = (i as u16) % cols;
                 let row = (i as u16) / cols;
-                let cell = Rect::new(
-                    inner.x + col * cell_w,
-                    inner.y + row * cell_h,
-                    cell_w.saturating_sub(1),
-                    cell_h.saturating_sub(1),
-                );
-                if cell.width < 4 || cell.height < 3 {
+                let is_last_col = col + 1 == cols;
+                let is_last_row = row + 1 == rows_visible;
+                let x = inner.x + col * cell_w;
+                let y = inner.y + row * cell_h;
+                let w = if is_last_col {
+                    inner.width.saturating_sub(col * cell_w)
+                } else {
+                    cell_w
+                };
+                let h = if is_last_row {
+                    inner.height.saturating_sub(row * cell_h)
+                } else {
+                    cell_h
+                };
+                let cell = Rect::new(x, y, w, h);
+                if cell.width < 2 || cell.height < 2 {
                     continue;
                 }
                 let mut drew = false;
                 if let Some(url) = thumb {
                     let key = MediaSpec::new(url.clone(), MediaKind::Image).key();
                     if let Some(Loadable::Ready { value: img, .. }) = state.images.get(&key) {
-                        let (iw, ih) = img
-                            .frames
-                            .first()
-                            .map(|f| (f.width(), f.height()))
-                            .unwrap_or((100, 75));
-                        let img_area =
-                            Rect::new(cell.x, cell.y, cell.width, cell.height.saturating_sub(1));
-                        let centered =
-                            crate::render::images::ImageRenderer::fit_centered(img_area, iw, ih);
                         let frame_index = img.frame_at(Duration::from_millis(state.tick * 40)).0;
-                        images.render_media(frame, &key, img, centered, frame_index);
+                        images.render_media(frame, &key, img, cell, frame_index);
                         drew = true;
                     }
                 }
-                let label_y = cell.bottom().saturating_sub(1);
-                let label = truncate(title, cell.width.saturating_sub(1) as usize);
-                frame.render_widget(
-                    Paragraph::new(label).style(Style::default().fg(if drew {
-                        theme.fg
-                    } else {
-                        theme.fg_dim
-                    })),
-                    Rect::new(cell.x, label_y, cell.width, 1),
-                );
-                if !drew && cell.height > 2 {
+                if !drew {
+                    frame.render_widget(
+                        Block::default().style(Style::default().bg(theme.pane_bg)),
+                        cell,
+                    );
                     frame.render_widget(
                         Paragraph::new("▧")
                             .alignment(Alignment::Center)
                             .style(Style::default().fg(theme.muted_border)),
-                        Rect::new(cell.x, cell.y, cell.width, cell.height.saturating_sub(1)),
+                        Rect::new(cell.x, cell.y + cell.height / 2, cell.width, 1),
+                    );
+                }
+                let label = truncate(title, cell.width.saturating_sub(2) as usize);
+                if !label.is_empty() && cell.height > 1 {
+                    let label_area = Rect::new(cell.x, cell.bottom().saturating_sub(1), cell.width, 1);
+                    frame.render_widget(
+                        Paragraph::new(format!("{} ", label)).style(Style::default().fg(if drew {
+                            theme.fg_bright
+                        } else {
+                            theme.fg_dim
+                        }).bg(if drew { theme.picker_bg } else { theme.pane_bg })),
+                        label_area,
                     );
                 }
                 shown += 1;
             }
             if value.len() > shown && inner.height > 0 {
                 let more = format!("+{} more", value.len() - shown);
+                let more_w = (more.chars().count() as u16 + 2).min(inner.width);
+                let more_area = Rect::new(
+                    inner.right().saturating_sub(more_w),
+                    inner.bottom().saturating_sub(1),
+                    more_w,
+                    1,
+                );
                 frame.render_widget(
-                    Paragraph::new(more).style(Style::default().fg(theme.fg_dim)),
-                    Rect::new(inner.x, inner.bottom().saturating_sub(1), inner.width, 1),
+                    Paragraph::new(format!(" {} ", more))
+                        .style(Style::default().fg(theme.fg_bright).bg(theme.badge_bg)),
+                    more_area,
                 );
             }
         }
@@ -4294,6 +4308,48 @@ fn draw_overlay(
                 no,
             );
             hit(regions, no, HitAction::ConfirmDelete(false), 22);
+        }
+        Overlay::ConfirmSaveLinks => {
+            let popup = centered(
+                area,
+                64.min(area.width.saturating_sub(4)),
+                9.min(area.height.saturating_sub(4)),
+            );
+            frame.render_widget(Clear, popup);
+            frame.render_widget(
+                Block::default()
+                    .borders(Borders::NONE)
+                    .border_style(Style::default().fg(theme.accent))
+                    .title(" Save linked articles for offline reading? ")
+                    .style(Style::default().bg(theme.picker_bg).fg(theme.fg)),
+                popup,
+            );
+            let count = state.confirm_save_links.as_ref().map(|v| v.len()).unwrap_or(0);
+            frame.render_widget(
+                Paragraph::new(format!(
+                    "Found {count} Wikipedia links on this page. Download and cache them in the background?"
+                ))
+                .wrap(Wrap { trim: true })
+                .style(Style::default().fg(theme.fg)),
+                Rect::new(popup.x + 2, popup.y + 1, popup.width.saturating_sub(4), 3),
+            );
+            let yes = Rect::new(popup.x + 2, popup.bottom().saturating_sub(3), 12, 1);
+            frame.render_widget(
+                Paragraph::new(" save (y) ").style(
+                    Style::default()
+                        .fg(theme.selection_fg)
+                        .bg(theme.selection_bg),
+                ),
+                yes,
+            );
+            hit(regions, yes, HitAction::ConfirmSaveLinks(true), 22);
+            let no = Rect::new(popup.x + 16, popup.bottom().saturating_sub(3), 10, 1);
+            frame.render_widget(
+                Paragraph::new(" cancel ")
+                    .style(Style::default().fg(theme.fg_dim).bg(theme.elevated_bg)),
+                no,
+            );
+            hit(regions, no, HitAction::ConfirmSaveLinks(false), 22);
         }
         Overlay::About => draw_about_overlay(frame, state, area, theme, regions),
         Overlay::Welcome => draw_welcome_overlay(frame, state, area, theme, regions),

@@ -564,6 +564,70 @@ impl Executor {
                 });
             }
             Cmd::VideoControl(control) => self.controls.push(control),
+            Cmd::CacheArticles { titles, notify: _ } => {
+                let tx = self.tx.clone();
+                let cache = self.cache.clone();
+                let client = self.client.clone();
+                let offline = self.config.general.offline;
+                tokio::spawn(async move {
+                    let mut seen = std::collections::HashSet::new();
+                    let mut requested = 0usize;
+                    let mut cached_count = 0usize;
+                    let mut failed = 0usize;
+                    for title in titles {
+                        let title = title.trim().to_string();
+                        if title.is_empty() {
+                            continue;
+                        }
+                        let key = title.to_ascii_lowercase();
+                        if !seen.insert(key) {
+                            continue;
+                        }
+                        requested += 1;
+                        let cache2 = cache.clone();
+                        let title2 = title.clone();
+                        let existing = tokio::task::spawn_blocking(move || cache2.get_article(&title2))
+                            .await
+                            .ok()
+                            .and_then(|r| r.ok())
+                            .flatten();
+                        if existing.is_some() {
+                            let cache_touch = cache.clone();
+                            let title_touch = title.clone();
+                            let _ = tokio::task::spawn_blocking(move || {
+                                let _ = cache_touch.touch_article(&title_touch);
+                            })
+                            .await;
+                            cached_count += 1;
+                            continue;
+                        }
+                        if offline {
+                            failed += 1;
+                            continue;
+                        }
+                        match client.article(&title).await.map_err(api_error) {
+                            Ok(article) => {
+                                let cache_put = cache.clone();
+                                let _ = tokio::task::spawn_blocking(move || {
+                                    let _ = cache_put.put_article(&article);
+                                })
+                                .await;
+                                cached_count += 1;
+                            }
+                            Err(_) => {
+                                failed += 1;
+                            }
+                        }
+                    }
+                    let _ = tx
+                        .send(Msg::ArticlesCached {
+                            requested,
+                            cached: cached_count,
+                            failed,
+                        })
+                        .await;
+                });
+            }
             Cmd::OpenUrl { url } => {
                 self.send_later(Msg::Toast {
                     text: format!("opening {url}"),

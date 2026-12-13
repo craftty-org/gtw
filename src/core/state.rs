@@ -5,10 +5,10 @@ use chrono::{Datelike, Local, NaiveDate};
 use ratatui::layout::Rect;
 
 use crate::core::{
-    Activity, ActivityCenter, ActivityKind, AppTheme, Article, Bookmark, Cmd, Config, Feed,
-    HistoryEntry, LibrarySnapshot, LinkKind, LinkTarget, LoadError, LoadStage, Loadable, MediaKind,
-    MediaSpec, Msg, Priority, ReadingList, RequestId, SearchHit, SearchResults, Source, SurfaceId,
-    TabId, ThemeEntry, VideoControl,
+    Activity, ActivityCenter, ActivityKind, AppTheme, Article, Block, Bookmark, Cmd, Config, Feed,
+    HistoryEntry, InlineKind, LibrarySnapshot, LinkKind, LinkTarget, LoadError, LoadStage, Loadable,
+    MediaKind, MediaSpec, Msg, Priority, ReadingList, RequestId, SearchHit, SearchResults, Source,
+    SurfaceId, TabId, ThemeEntry, VideoControl,
 };
 use crate::media::{AudioState, DecodedMedia, VideoState};
 use crate::render::layout::{ArticleDoc, build_document};
@@ -360,6 +360,8 @@ pub enum CommandKind {
     NextTheme,
     PrevTheme,
     PurgeCache,
+    SaveOpenTabsOffline,
+    SavePageLinksOffline,
     Help,
     Toc,
     Outline,
@@ -390,6 +392,8 @@ impl CommandKind {
             Self::NextTheme => "Next theme",
             Self::PrevTheme => "Previous theme",
             Self::PurgeCache => "Purge expired cache",
+            Self::SaveOpenTabsOffline => "Save open tabs for offline reading",
+            Self::SavePageLinksOffline => "Save linked articles for offline reading",
             Self::Help => "Show help",
             Self::Toc => "Table of contents",
             Self::Outline => "Article outline",
@@ -415,7 +419,12 @@ impl CommandKind {
             | Self::Help
             | Self::About
             | Self::Welcome => "overlay",
-            Self::ToggleBookmark | Self::AddToList | Self::Refresh | Self::OpenBrowser => "article",
+            Self::ToggleBookmark
+            | Self::AddToList
+            | Self::Refresh
+            | Self::OpenBrowser
+            | Self::SaveOpenTabsOffline
+            | Self::SavePageLinksOffline => "article",
             Self::NextTheme
             | Self::PrevTheme
             | Self::PurgeCache
@@ -597,6 +606,7 @@ pub enum Overlay {
     MediaViewer,
     NewList,
     ConfirmDeleteList,
+    ConfirmSaveLinks,
     Peek,
     Calendar,
     About,
@@ -705,6 +715,7 @@ pub enum HitAction {
     MediaSeek(f64),
     NewListSubmit,
     ConfirmDelete(bool),
+    ConfirmSaveLinks(bool),
 }
 
 #[derive(Debug, Clone)]
@@ -771,6 +782,7 @@ pub struct AppState {
     pub theme_revert: Option<usize>,
     pub new_list: Option<NewListState>,
     pub confirm_list: Option<i64>,
+    pub confirm_save_links: Option<Vec<String>>,
     pub media_viewer: Option<MediaSpec>,
     pub help_scroll: u16,
     pub toc_index: usize,
@@ -869,6 +881,7 @@ impl AppState {
             theme_revert: None,
             new_list: None,
             confirm_list: None,
+            confirm_save_links: None,
             media_viewer: None,
             help_scroll: 0,
             toc_index: 0,
@@ -1698,6 +1711,8 @@ impl AppState {
             CommandKind::AddToList,
             CommandKind::Refresh,
             CommandKind::OpenBrowser,
+            CommandKind::SaveOpenTabsOffline,
+            CommandKind::SavePageLinksOffline,
             CommandKind::NextTheme,
             CommandKind::PrevTheme,
             CommandKind::PurgeCache,
@@ -2999,9 +3014,10 @@ impl AppState {
                         }
                         target.doc = None;
                         target.doc_width = 0;
-                        self.active_tab = Some(tab);
-                        self.screen = Screen::Article;
-                        self.overlay = Overlay::None;
+                        if self.active_tab == Some(tab) {
+                            self.screen = Screen::Article;
+                            self.overlay = Overlay::None;
+                        }
                         self.queue_article_assets(&article);
                         self.toast(format!("opened · {}", article.title), false);
                         let mut cmds = self.take_pending();
@@ -3420,6 +3436,28 @@ impl AppState {
                     self.toast("yanked selection", false);
                 } else {
                     self.toast("could not copy to clipboard", true);
+                }
+                vec![]
+            }
+            Msg::ArticlesCached {
+                requested,
+                cached,
+                failed,
+            } => {
+                if requested == 0 {
+                    self.toast("no articles to save for offline reading", true);
+                } else if failed == 0 {
+                    self.toast(
+                        format!("saved {cached} article(s) for offline reading"),
+                        false,
+                    );
+                } else {
+                    self.toast(
+                        format!(
+                            "saved {cached}/{requested} article(s) for offline reading ({failed} failed)"
+                        ),
+                        failed == requested,
+                    );
                 }
                 vec![]
             }
@@ -3852,6 +3890,8 @@ impl AppState {
             CommandKind::NextTheme => self.next_theme(),
             CommandKind::PrevTheme => self.prev_theme(),
             CommandKind::PurgeCache => vec![Cmd::PurgeCache],
+            CommandKind::SaveOpenTabsOffline => self.save_open_tabs_offline(),
+            CommandKind::SavePageLinksOffline => self.save_page_links_offline(),
             CommandKind::Help => {
                 self.overlay = Overlay::Help;
                 self.help_scroll = 0;
@@ -4285,6 +4325,26 @@ impl AppState {
                     } else {
                         vec![]
                     }
+                }
+                _ => vec![],
+            }),
+            Overlay::ConfirmSaveLinks => Some(match code {
+                KeyCode::Enter | KeyCode::Char('y') | KeyCode::Char('Y') => {
+                    let titles = self.confirm_save_links.take().unwrap_or_default();
+                    self.overlay = Overlay::None;
+                    if titles.is_empty() {
+                        vec![]
+                    } else {
+                        vec![Cmd::CacheArticles {
+                            titles,
+                            notify: true,
+                        }]
+                    }
+                }
+                KeyCode::Esc | KeyCode::Char('n') | KeyCode::Char('N') => {
+                    self.confirm_save_links = None;
+                    self.overlay = Overlay::None;
+                    vec![]
                 }
                 _ => vec![],
             }),
@@ -5181,6 +5241,9 @@ impl AppState {
             HitAction::CloseOverlay | HitAction::HelpClose | HitAction::ActivityClose => {
                 self.overlay = Overlay::None;
                 self.media_viewer = None;
+                self.confirm_list = None;
+                self.confirm_save_links = None;
+                self.new_list = None;
                 vec![]
             }
             HitAction::PeekClose => {
@@ -5214,7 +5277,131 @@ impl AppState {
                     vec![]
                 }
             }
+            HitAction::ConfirmSaveLinks(yes) => {
+                if yes {
+                    let titles = self.confirm_save_links.take().unwrap_or_default();
+                    self.overlay = Overlay::None;
+                    if titles.is_empty() {
+                        vec![]
+                    } else {
+                        vec![Cmd::CacheArticles {
+                            titles,
+                            notify: true,
+                        }]
+                    }
+                } else {
+                    self.confirm_save_links = None;
+                    self.overlay = Overlay::None;
+                    vec![]
+                }
+            }
         }
+    }
+
+    pub fn save_open_tabs_offline(&mut self) -> Vec<Cmd> {
+        let mut seen = std::collections::HashSet::new();
+        let mut titles = Vec::new();
+        for tab in &self.tabs {
+            let title = tab.title.trim();
+            if title.is_empty() {
+                continue;
+            }
+            let key = title.to_ascii_lowercase();
+            if seen.insert(key) {
+                titles.push(title.to_string());
+            }
+        }
+        if titles.is_empty() {
+            self.toast("no open tabs to save", true);
+            return vec![];
+        }
+        vec![Cmd::CacheArticles {
+            titles,
+            notify: true,
+        }]
+    }
+
+    fn current_page_article_links(&self) -> Vec<String> {
+        let Some(tab) = self.active_tab() else {
+            return vec![];
+        };
+        let Some(article) = tab.article.value() else {
+            return vec![];
+        };
+
+        fn push_link(
+            out: &mut Vec<String>,
+            seen: &mut std::collections::HashSet<String>,
+            target: &LinkTarget,
+        ) {
+            if target.kind != LinkKind::Article {
+                return;
+            }
+            let title = target.target.trim();
+            if title.is_empty() {
+                return;
+            }
+            let key = title.to_ascii_lowercase();
+            if seen.insert(key) {
+                out.push(title.to_string());
+            }
+        }
+
+        fn walk_inlines(
+            out: &mut Vec<String>,
+            seen: &mut std::collections::HashSet<String>,
+            inlines: &[crate::core::Inline],
+        ) {
+            for inline in inlines {
+                if let InlineKind::Link(target) = &inline.kind {
+                    push_link(out, seen, target);
+                }
+            }
+        }
+
+        fn walk_blocks(
+            out: &mut Vec<String>,
+            seen: &mut std::collections::HashSet<String>,
+            blocks: &[Block],
+        ) {
+            for block in blocks {
+                match block {
+                    Block::Heading { inlines, .. } | Block::Paragraph(inlines) => {
+                        walk_inlines(out, seen, inlines)
+                    }
+                    Block::List { items, .. } => {
+                        for item in items {
+                            walk_inlines(out, seen, item);
+                        }
+                    }
+                    Block::Quote(inner) => walk_blocks(out, seen, inner),
+                    _ => {}
+                }
+            }
+        }
+
+        let mut out = Vec::new();
+        let mut seen = std::collections::HashSet::new();
+        walk_blocks(&mut out, &mut seen, &article.blocks);
+        out
+    }
+
+    pub fn save_page_links_offline(&mut self) -> Vec<Cmd> {
+        let titles = self.current_page_article_links();
+        if titles.is_empty() {
+            self.toast("no linked Wikipedia articles found on this page", true);
+            return vec![];
+        }
+        const PROMPT_THRESHOLD: usize = 20;
+        if titles.len() > PROMPT_THRESHOLD {
+            self.confirm_save_links = Some(titles.clone());
+            self.overlay = Overlay::ConfirmSaveLinks;
+            return vec![];
+        }
+        vec![Cmd::CacheArticles {
+            titles,
+            notify: true,
+        }]
     }
 
     pub fn remember_last_read(&mut self) {
@@ -5367,23 +5554,45 @@ impl AppState {
             self.feed_date = date;
         }
         let mut cmds = Vec::new();
-        let mut active_title = session.active.clone();
+        let active_title = session.active.clone();
         for tab in session.tabs {
             let title = tab.title.clone();
-            cmds.extend(self.open_article(title.clone(), true));
-            if let Some(t) = self.tabs.last_mut() {
+            let tab_id = self.create_tab(title.clone());
+            let req = RequestId::new();
+            if let Some(t) = self.tabs.iter_mut().find(|t| t.id == tab_id) {
+                t.request = req;
                 t.pending_restore = Some((tab.scroll, tab.cursor_line));
                 t.pinned = tab.pinned;
                 t.bookmarked = tab.bookmarked;
+                t.article = Loadable::Loading {
+                    stage: LoadStage::Connecting,
+                    progress: None,
+                    started_at: Instant::now(),
+                    previous: None,
+                    cancel: tokio_util::sync::CancellationToken::new(),
+                };
             }
-            if active_title.as_deref() == Some(title.as_str()) {
-                active_title = Some(title);
+            self.start_activity(
+                req,
+                ActivityKind::FetchArticle,
+                title.clone(),
+                SurfaceId::Article,
+                true,
+            );
+            cmds.push(Cmd::LoadArticle {
+                req,
+                tab: tab_id,
+                title,
+                refresh: false,
+            });
+        }
+        if let Some(active) = active_title.as_deref() {
+            if let Some(id) = self.tabs.iter().find(|t| t.title == active).map(|t| t.id) {
+                self.active_tab = Some(id);
             }
         }
-        if let Some(active) = active_title
-            && let Some(id) = self.tabs.iter().find(|t| t.title == active).map(|t| t.id)
-        {
-            self.active_tab = Some(id);
+        if self.active_tab.is_none() {
+            self.active_tab = self.tabs.last().map(|t| t.id);
         }
         if !self.tabs.is_empty() {
             self.screen = match session.screen.as_deref() {

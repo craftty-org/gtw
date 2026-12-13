@@ -130,6 +130,11 @@ pub enum Msg {
     ClipboardCopied {
         ok: bool,
     },
+    ArticlesCached {
+        requested: usize,
+        cached: usize,
+        failed: usize,
+    },
 }
 
 #[derive(Debug, Clone)]
@@ -208,6 +213,10 @@ pub enum Cmd {
     },
     VideoControl(VideoControl),
     PurgeCache,
+    CacheArticles {
+        titles: Vec<String>,
+        notify: bool,
+    },
     OpenUrl {
         url: String,
     },
