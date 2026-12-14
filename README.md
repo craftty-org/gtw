@@ -72,6 +72,15 @@ yay -S gtw-bin
 yay -S gtw
 ```
 
+### COPR (Fedora)
+
+Maintained by [vaishnav](https://aur.archlinux.org/account/vaishnav):
+
+```bash
+sudo dnf copr enable vaishnavs/gtw
+sudo dnf install gtw
+```
+
 ### Build from source
 
 Requirements:
