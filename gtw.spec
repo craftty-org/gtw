@@ -6,7 +6,7 @@
 
 Name:           gtw
 Version:        0.2.6
-Release:        1%{?dist}
+Release:        2%{?dist}
 Summary:        Wikipedia in your terminal
 
 # After the first successful build, put the combined license expression from
@@ -16,9 +16,6 @@ URL:            https://github.com/craftty-org/gtw
 Source0:        %{url}/archive/refs/tags/v%{version}.tar.gz#/%{name}-%{version}.tar.gz
 # Created by .copr/Makefile (cargo vendor + vendor-config.toml)
 Source1:        %{name}-%{version}-vendor.tar.xz
-# Upstream v0.2.5 references AppTheme::badge_bg, which is never defined, so the
-# tag does not compile. Use an existing theme colour until upstream fixes it.
-Patch0:         fix-badge-bg.patch
 
 ExclusiveArch:  %{rust_arches}
 
@@ -62,6 +59,9 @@ install -Dpm 0755 target/release/%{name} %{buildroot}%{_bindir}/%{name}
 %{_bindir}/%{name}
 
 %changelog
+* Tue Dec 15 2026  Vaishnav Sabari Girish <vaishnav.sabari.girish@gmail.com> - 0.2.6-2
+- gtw 0.2.6 release; drop fix-badge-bg.patch (fixed upstream)
+
 * Tue Dec 15 2026  Vaishnav Sabari Girish <vaishnav.sabari.girish@gmail.com> - 0.2.6-1
 - gtw v0.2.6 release
 
