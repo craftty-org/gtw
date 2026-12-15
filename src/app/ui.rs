@@ -3437,7 +3437,7 @@ fn draw_list_picker_preview(
                 );
                 frame.render_widget(
                     Paragraph::new(format!(" {} ", more))
-                        .style(Style::default().fg(theme.fg_bright).bg(theme.badge_bg)),
+                        .style(Style::default().fg(theme.fg_bright).bg(theme.elevated_bg)),
                     more_area,
                 );
             }
