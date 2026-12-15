@@ -5,8 +5,8 @@
 %global debug_package %{nil}
 
 Name:           gtw
-Version:        0.2.5
-Release:        2%{?dist}
+Version:        0.2.6
+Release:        1%{?dist}
 Summary:        Wikipedia in your terminal
 
 # After the first successful build, put the combined license expression from
@@ -62,6 +62,9 @@ install -Dpm 0755 target/release/%{name} %{buildroot}%{_bindir}/%{name}
 %{_bindir}/%{name}
 
 %changelog
+* Tue Dec 15 2026  Vaishnav Sabari Girish <vaishnav.sabari.girish@gmail.com> - 0.2.6-1
+- gtw v0.2.6 release
+
 * Mon Dec 14 2026 Vaishnav Sabari Girish <vaishnav.sabari.girish@gmail.com> - 0.2.5-2
 - Add fix-badge-bg.patch: upstream tag does not compile (undefined badge_bg)
 

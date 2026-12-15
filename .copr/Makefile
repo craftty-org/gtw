@@ -8,7 +8,7 @@ SPEC_FILE := $(CURDIR)/gtw.spec
 outdir    ?= $(CURDIR)
 
 NAME         := gtw
-VERSION      := 0.2.5
+VERSION      := 0.2.6
 UPSTREAM_DIR := gtw-$(VERSION)
 SRC_URL      := https://github.com/craftty-org/gtw/archive/refs/tags/v$(VERSION).tar.gz
 
