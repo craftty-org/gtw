@@ -292,6 +292,8 @@ bootstrap() {
   [ -d "$root" ] || die "archive did not contain ${archive%.tar.gz}/"
 
   install_from_archive "$root"
+  rm -rf -- "$tmp"
+  trap - EXIT
 }
 
 if [ -n "$script_dir" ] && [ -f "$script_dir/bin/gtw" ]; then
