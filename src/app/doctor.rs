@@ -7,7 +7,7 @@ use crate::cache::Cache;
 use crate::core::Config;
 use crate::media::audio::AudioEngine;
 use crate::render::images::ImageRenderer;
-use crate::render::theme::merged_themes;
+use crate::render::theme::load_bundled_themes;
 
 /// Print the information a user (or a bug report) needs to understand why a
 /// terminal preview, cache, or audio device is not behaving as expected.
@@ -32,7 +32,7 @@ pub fn run(config: &Config, config_path: Option<&Path>) -> Result<()> {
     println!(
         "theme      {} ({} bundled themes)",
         config.theme.name,
-        merged_themes().len()
+        load_bundled_themes().len()
     );
     println!(
         "cache ttl  {} days (sliding; bookmarks and lists pinned)",

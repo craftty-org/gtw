@@ -1322,17 +1322,7 @@ fn pad_right(text: &str, width: usize) -> String {
 }
 
 fn truncate(text: &str, width: usize) -> String {
-    let mut out = String::new();
-    let mut used = 0;
-    for c in text.chars() {
-        let cw = c.width().unwrap_or(0);
-        if used + cw > width {
-            break;
-        }
-        out.push(c);
-        used += cw;
-    }
-    out
+    crate::core::text::truncate_to_width(text, width)
 }
 
 fn inline_text(inlines: &[Inline]) -> String {
@@ -1416,7 +1406,7 @@ mod tests {
     use super::*;
 
     fn theme() -> AppTheme {
-        crate::render::theme::merged_themes()
+        crate::render::theme::load_bundled_themes()
             .into_iter()
             .next()
             .expect("theme")

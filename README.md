@@ -118,7 +118,7 @@ make install
 - **Cache/logs**: default cache directory is typically `~/.cache/gtw/` with logs
   at `~/.cache/gtw/gtw.log` unless `--log-file` is set
 - **Project docs**: [README.md](README.md), [CONTRIBUTING.md](CONTRIBUTING.md),
-  [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md), [Grimoire.toml](Grimoire.toml)
+  [Code of Conduct](https://github.com/craftty-org/.github/blob/main/CODE_OF_CONDUCT.md), [Grimoire.toml](Grimoire.toml)
 
 ### Manpages
 

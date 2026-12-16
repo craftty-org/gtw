@@ -1,4 +1,3 @@
-#[allow(dead_code)]
 use crate::core::{AppTheme, ThemeEntry};
 use ratatui::style::Color;
 use serde::Deserialize;
@@ -144,9 +143,4 @@ fn load_from_str(s: &str) -> Vec<ThemeEntry> {
 pub fn load_bundled_themes() -> Vec<ThemeEntry> {
     const THEMES_TOML: &str = include_str!("assets/themes.toml");
     load_from_str(THEMES_TOML)
-}
-
-#[allow(dead_code)]
-pub fn merged_themes() -> Vec<ThemeEntry> {
-    load_bundled_themes()
 }

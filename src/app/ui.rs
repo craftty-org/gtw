@@ -396,22 +396,7 @@ fn spinner(state: &AppState) -> &'static str {
 }
 
 fn truncate(text: &str, max: usize) -> String {
-    let width = UnicodeWidthStr::width(text);
-    if width <= max {
-        return text.to_string();
-    }
-    let mut out = String::new();
-    let mut used = 0usize;
-    for ch in text.chars() {
-        let w = unicode_width::UnicodeWidthChar::width(ch).unwrap_or(0);
-        if used + w + 1 > max {
-            break;
-        }
-        out.push(ch);
-        used += w;
-    }
-    out.push('…');
-    out
+    crate::core::text::truncate_to_width_ellipsis(text, max)
 }
 
 fn section_style(theme: AppTheme) -> Style {

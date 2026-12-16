@@ -835,7 +835,7 @@ pub struct AppState {
 
 impl AppState {
     pub fn new(config: Config, offline: bool) -> Self {
-        let themes = crate::render::theme::merged_themes();
+        let themes = crate::render::theme::load_bundled_themes();
         let configured_theme = config.theme.name.to_lowercase();
         let theme_idx = themes
             .iter()

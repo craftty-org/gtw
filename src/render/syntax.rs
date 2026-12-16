@@ -454,20 +454,7 @@ fn luminance(color: Color) -> f32 {
 }
 
 fn truncate(text: &str, width: usize) -> String {
-    if width == 0 {
-        return String::new();
-    }
-    let mut out = String::new();
-    let mut used = 0;
-    for c in text.chars() {
-        let w = unicode_width::UnicodeWidthChar::width(c).unwrap_or(0);
-        if used + w > width {
-            break;
-        }
-        out.push(c);
-        used += w;
-    }
-    out
+    crate::core::text::truncate_to_width(text, width)
 }
 
 #[cfg(test)]
