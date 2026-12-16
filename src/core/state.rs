@@ -1266,9 +1266,24 @@ impl AppState {
     }
 
     pub fn open_article(&mut self, title: impl Into<String>, new_tab: bool) -> Vec<Cmd> {
-        let title = title.into();
-        if title.trim().is_empty() {
+        let title = title.into().trim().to_string();
+        if title.is_empty() {
             return vec![];
+        }
+        let key = title.to_lowercase();
+        if let Some(existing) = self
+            .tabs
+            .iter()
+            .find(|t| t.title.trim().to_lowercase() == key)
+            .map(|t| t.id)
+        {
+            if self.active_tab == Some(existing) && !matches!(self.screen, Screen::Home) {
+                // Already viewing this tab; refresh-like reopen is a no-op here.
+                self.screen = Screen::Article;
+                self.overlay = Overlay::None;
+                return vec![];
+            }
+            return self.switch_tab(existing);
         }
         let active_exists = self.active_tab.is_some();
         let tab_id = if !new_tab && !matches!(self.screen, Screen::Home) && active_exists {
@@ -1389,15 +1404,50 @@ impl AppState {
         }
     }
 
-    pub fn switch_tab(&mut self, id: TabId) {
-        if self.tabs.iter().any(|t| t.id == id) {
-            if self.active_tab != Some(id) {
-                self.release_inactive_tab_resources();
-            }
-            self.active_tab = Some(id);
-            self.screen = Screen::Article;
-            self.overlay = Overlay::None;
+    pub fn switch_tab(&mut self, id: TabId) -> Vec<Cmd> {
+        if !self.tabs.iter().any(|t| t.id == id) {
+            return vec![];
         }
+        if self.active_tab != Some(id) {
+            self.release_inactive_tab_resources();
+        }
+        self.active_tab = Some(id);
+        self.screen = Screen::Article;
+        self.overlay = Overlay::None;
+
+        // Lazy-load tabs that were restored but never fetched.
+        let Some(tab) = self.tabs.iter_mut().find(|t| t.id == id) else {
+            return vec![];
+        };
+        let should_load = matches!(tab.article, Loadable::Idle)
+            && !tab.title.trim().is_empty()
+            && tab.doc.is_none();
+        if !should_load {
+            return vec![];
+        }
+        let req = RequestId::new();
+        let title = tab.title.clone();
+        tab.request = req;
+        tab.article = Loadable::Loading {
+            stage: LoadStage::Connecting,
+            progress: None,
+            started_at: Instant::now(),
+            previous: None,
+            cancel: tokio_util::sync::CancellationToken::new(),
+        };
+        self.start_activity(
+            req,
+            ActivityKind::FetchArticle,
+            title.clone(),
+            SurfaceId::Article,
+            true,
+        );
+        vec![Cmd::LoadArticle {
+            req,
+            tab: id,
+            title,
+            refresh: false,
+        }]
     }
 
     fn release_inactive_tab_resources(&mut self) {
@@ -1669,17 +1719,15 @@ impl AppState {
     fn tab_entries(&self) -> Vec<PickerEntry> {
         self.tabs
             .iter()
-            .enumerate()
-            .map(|(index, tab)| {
+            .map(|tab| {
                 let active = self.active_tab == Some(tab.id);
                 let source = tab.source_label();
-                let mut hint = if source.is_empty() {
-                    format!("tab {}", index + 1)
-                } else {
-                    format!("tab {} · {}", index + 1, source)
-                };
+                let mut hint = source.to_string();
                 if tab.pinned {
-                    hint.push_str(" · pinned");
+                    if !hint.is_empty() {
+                        hint.push_str(" · ");
+                    }
+                    hint.push_str("pinned");
                 }
                 PickerEntry::new(
                     format!(
@@ -3844,8 +3892,7 @@ impl AppState {
             }
             PickerAction::SwitchTab(id) => {
                 self.close_picker();
-                self.switch_tab(id);
-                vec![]
+                self.switch_tab(id)
             }
             PickerAction::RunCommand(command) => {
                 self.close_picker();
@@ -4808,7 +4855,7 @@ impl AppState {
                         }
                     }
                     if let Some(tab) = self.tabs.get(idx) {
-                        self.switch_tab(tab.id);
+                        return self.switch_tab(tab.id);
                     }
                 }
                 vec![]
@@ -5537,7 +5584,8 @@ impl AppState {
             tabs: Vec<SavedTab>,
             active: Option<String>,
             last_read: Option<(String, u16, usize)>,
-            feed_date: Option<String>,
+            #[serde(default, rename = "feed_date")]
+            _feed_date: Option<String>,
             screen: Option<String>,
         }
         let Ok(body) = std::fs::read_to_string(Self::session_path()) else {
@@ -5547,53 +5595,70 @@ impl AppState {
             return vec![];
         };
         self.last_read = session.last_read;
-        if let Some(date) = session
-            .feed_date
-            .and_then(|s| chrono::NaiveDate::parse_from_str(&s, "%Y-%m-%d").ok())
-        {
-            self.feed_date = date;
-        }
+        // Always show the current day's feed on startup.
+        self.feed_date = chrono::Local::now().date_naive();
         let mut cmds = Vec::new();
         let active_title = session.active.clone();
+        let mut seen = std::collections::HashSet::new();
+        let mut restored: Vec<(TabId, String)> = Vec::new();
         for tab in session.tabs {
-            let title = tab.title.clone();
+            let title = tab.title.trim().to_string();
+            let key = title.to_lowercase();
+            if title.is_empty() || !seen.insert(key) {
+                continue;
+            }
             let tab_id = self.create_tab(title.clone());
-            let req = RequestId::new();
             if let Some(t) = self.tabs.iter_mut().find(|t| t.id == tab_id) {
-                t.request = req;
                 t.pending_restore = Some((tab.scroll, tab.cursor_line));
                 t.pinned = tab.pinned;
                 t.bookmarked = tab.bookmarked;
-                t.article = Loadable::Loading {
-                    stage: LoadStage::Connecting,
-                    progress: None,
-                    started_at: Instant::now(),
-                    previous: None,
-                    cancel: tokio_util::sync::CancellationToken::new(),
-                };
             }
-            self.start_activity(
-                req,
-                ActivityKind::FetchArticle,
-                title.clone(),
-                SurfaceId::Article,
-                true,
-            );
-            cmds.push(Cmd::LoadArticle {
-                req,
-                tab: tab_id,
-                title,
-                refresh: false,
-            });
+            restored.push((tab_id, title));
         }
         if let Some(active) = active_title.as_deref() {
-            if let Some(id) = self.tabs.iter().find(|t| t.title == active).map(|t| t.id) {
+            let active_key = active.trim().to_lowercase();
+            if let Some(id) = self
+                .tabs
+                .iter()
+                .find(|t| t.title.trim().to_lowercase() == active_key)
+                .map(|t| t.id)
+            {
                 self.active_tab = Some(id);
             }
         }
         if self.active_tab.is_none() {
             self.active_tab = self.tabs.last().map(|t| t.id);
         }
+
+        // Load only the active (last opened) tab; others load lazily on switch.
+        if let Some(active_id) = self.active_tab {
+            if let Some(tab) = self.tabs.iter_mut().find(|t| t.id == active_id) {
+                let req = RequestId::new();
+                let title = tab.title.clone();
+                tab.request = req;
+                tab.article = Loadable::Loading {
+                    stage: LoadStage::Connecting,
+                    progress: None,
+                    started_at: Instant::now(),
+                    previous: None,
+                    cancel: tokio_util::sync::CancellationToken::new(),
+                };
+                self.start_activity(
+                    req,
+                    ActivityKind::FetchArticle,
+                    title.clone(),
+                    SurfaceId::Article,
+                    true,
+                );
+                cmds.push(Cmd::LoadArticle {
+                    req,
+                    tab: active_id,
+                    title,
+                    refresh: false,
+                });
+            }
+        }
+
         if !self.tabs.is_empty() {
             self.screen = match session.screen.as_deref() {
                 Some("article") => Screen::Article,

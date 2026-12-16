@@ -3348,68 +3348,59 @@ fn draw_list_picker_preview(
                 );
                 return;
             }
-            // Grid collage from locally cached/decoded images when available.
-            let cols: u16 = if inner.width >= 28 { 2 } else { 1 };
-            let rows_visible: u16 = if inner.height >= 12 { 2 } else { 1 };
+            // Fixed 2x2 collage (4 slots) so the preview layout stays stable.
+            let cols: u16 = 2;
+            let rows_visible: u16 = 2;
             let cell_w = inner.width / cols;
-            let cell_h = inner.height / rows_visible;
-            let max_items = (cols * rows_visible) as usize;
+            let top_h = inner.height / rows_visible;
+            let bottom_h = inner.height.saturating_sub(top_h);
+            let slots: [Rect; 4] = [
+                Rect::new(inner.x, inner.y, cell_w, top_h),
+                Rect::new(
+                    inner.x + cell_w,
+                    inner.y,
+                    inner.width.saturating_sub(cell_w),
+                    top_h,
+                ),
+                Rect::new(inner.x, inner.y + top_h, cell_w, bottom_h),
+                Rect::new(
+                    inner.x + cell_w,
+                    inner.y + top_h,
+                    inner.width.saturating_sub(cell_w),
+                    bottom_h,
+                ),
+            ];
+
             let mut shown = 0usize;
-            for (i, (title, thumb)) in value.iter().take(max_items).enumerate() {
-                let col = (i as u16) % cols;
-                let row = (i as u16) / cols;
-                let is_last_col = col + 1 == cols;
-                let is_last_row = row + 1 == rows_visible;
-                let x = inner.x + col * cell_w;
-                let y = inner.y + row * cell_h;
-                let w = if is_last_col {
-                    inner.width.saturating_sub(col * cell_w)
-                } else {
-                    cell_w
-                };
-                let h = if is_last_row {
-                    inner.height.saturating_sub(row * cell_h)
-                } else {
-                    cell_h
-                };
-                let cell = Rect::new(x, y, w, h);
-                if cell.width < 2 || cell.height < 2 {
+            for (i, slot) in slots.iter().copied().enumerate() {
+                if slot.width < 2 || slot.height < 2 {
                     continue;
                 }
+                let item = value.get(i);
                 let mut drew = false;
-                if let Some(url) = thumb {
+                if let Some((_, Some(url))) = item {
                     let key = MediaSpec::new(url.clone(), MediaKind::Image).key();
                     if let Some(Loadable::Ready { value: img, .. }) = state.images.get(&key) {
                         let frame_index = img.frame_at(Duration::from_millis(state.tick * 40)).0;
-                        images.render_media(frame, &key, img, cell, frame_index);
+                        images.render_media(frame, &key, img, slot, frame_index);
                         drew = true;
                     }
                 }
                 if !drew {
                     frame.render_widget(
                         Block::default().style(Style::default().bg(theme.pane_bg)),
-                        cell,
+                        slot,
                     );
                     frame.render_widget(
                         Paragraph::new("▧")
                             .alignment(Alignment::Center)
                             .style(Style::default().fg(theme.muted_border)),
-                        Rect::new(cell.x, cell.y + cell.height / 2, cell.width, 1),
+                        Rect::new(slot.x, slot.y + slot.height / 2, slot.width, 1),
                     );
                 }
-                let label = truncate(title, cell.width.saturating_sub(2) as usize);
-                if !label.is_empty() && cell.height > 1 {
-                    let label_area = Rect::new(cell.x, cell.bottom().saturating_sub(1), cell.width, 1);
-                    frame.render_widget(
-                        Paragraph::new(format!("{} ", label)).style(Style::default().fg(if drew {
-                            theme.fg_bright
-                        } else {
-                            theme.fg_dim
-                        }).bg(if drew { theme.picker_bg } else { theme.pane_bg })),
-                        label_area,
-                    );
+                if item.is_some() {
+                    shown += 1;
                 }
-                shown += 1;
             }
             if value.len() > shown && inner.height > 0 {
                 let more = format!("+{} more", value.len() - shown);

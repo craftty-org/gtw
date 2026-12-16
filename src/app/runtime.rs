@@ -1072,6 +1072,13 @@ async fn fetch_media(
     url: &str,
     max_bytes: u64,
 ) -> Result<Vec<u8>, LoadError> {
+    let url = url.trim();
+    if url.is_empty() || !(url.starts_with("https://") || url.starts_with("http://")) {
+        return Err(LoadError::new(
+            LoadErrorKind::Unknown,
+            "invalid media URL",
+        ));
+    }
     let mut hasher = Sha256::new();
     hasher.update(url.as_bytes());
     let digest = format!("{:x}", hasher.finalize());
