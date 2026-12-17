@@ -43,6 +43,18 @@ pub fn draw(frame: &mut Frame<'_>, state: &mut AppState, images: &mut ImageRende
     let (body, nav_area) = if show_nav && main.width >= 60 {
         let split = Layout::horizontal([Constraint::Length(34), Constraint::Min(20)]).split(main);
         (split[1], Some(split[0]))
+    } else if !state.zen_mode {
+        // Minimal left padding when the nav pane is hidden for readability.
+        let pad = 2u16.min(main.width.saturating_sub(20));
+        (
+            Rect::new(
+                main.x + pad,
+                main.y,
+                main.width.saturating_sub(pad),
+                main.height,
+            ),
+            None,
+        )
     } else {
         (main, None)
     };
@@ -3348,27 +3360,26 @@ fn draw_list_picker_preview(
                 );
                 return;
             }
-            // Fixed 2x2 collage (4 slots) so the preview layout stays stable.
-            let cols: u16 = 2;
-            let rows_visible: u16 = 2;
-            let cell_w = inner.width / cols;
-            let top_h = inner.height / rows_visible;
-            let bottom_h = inner.height.saturating_sub(top_h);
+            // Fixed 2x2 collage: four equal, visually square slots in a pure square parent.
+            let (fw, fh) = images.cell_pixel_size().unwrap_or((1, 2));
+            let (fw, fh) = (fw.max(1) as u32, fh.max(1) as u32);
+            let max_cell_w = inner.width / 2;
+            let max_cell_h = inner.height / 2;
+            let mut cell_h = max_cell_h;
+            let mut cell_w = (((cell_h as u32) * fh + (fw / 2)) / fw).min(u16::MAX as u32) as u16;
+            if cell_w > max_cell_w {
+                cell_w = max_cell_w;
+                cell_h = (((cell_w as u32) * fw + (fh / 2)) / fh).min(u16::MAX as u32) as u16;
+            }
+            let (cell_w, cell_h) = (cell_w.max(2), cell_h.max(2));
+            let grid_w = cell_w.saturating_mul(2);
+            let grid_x = inner.x + inner.width.saturating_sub(grid_w) / 2;
+            let grid_y = inner.y;
             let slots: [Rect; 4] = [
-                Rect::new(inner.x, inner.y, cell_w, top_h),
-                Rect::new(
-                    inner.x + cell_w,
-                    inner.y,
-                    inner.width.saturating_sub(cell_w),
-                    top_h,
-                ),
-                Rect::new(inner.x, inner.y + top_h, cell_w, bottom_h),
-                Rect::new(
-                    inner.x + cell_w,
-                    inner.y + top_h,
-                    inner.width.saturating_sub(cell_w),
-                    bottom_h,
-                ),
+                Rect::new(grid_x, grid_y, cell_w, cell_h),
+                Rect::new(grid_x + cell_w, grid_y, cell_w, cell_h),
+                Rect::new(grid_x, grid_y + cell_h, cell_w, cell_h),
+                Rect::new(grid_x + cell_w, grid_y + cell_h, cell_w, cell_h),
             ];
 
             let mut shown = 0usize;
@@ -3382,7 +3393,7 @@ fn draw_list_picker_preview(
                     let key = MediaSpec::new(url.clone(), MediaKind::Image).key();
                     if let Some(Loadable::Ready { value: img, .. }) = state.images.get(&key) {
                         let frame_index = img.frame_at(Duration::from_millis(state.tick * 40)).0;
-                        images.render_media(frame, &key, img, slot, frame_index);
+                        images.render_media_crop(frame, &key, img, slot, frame_index);
                         drew = true;
                     }
                 }

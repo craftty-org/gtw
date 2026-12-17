@@ -15,6 +15,7 @@ struct CacheKey {
     width: u16,
     height: u16,
     frame: usize,
+    crop: bool,
 }
 
 /// Terminal image backend. Uses the best protocol the terminal advertises and
@@ -51,6 +52,17 @@ impl ImageRenderer {
         }
     }
 
+    /// Terminal cell pixel size, when the terminal reported it.
+    /// Returns `(cell_width, cell_height)` in pixels.
+    pub fn cell_pixel_size(&self) -> Option<(u16, u16)> {
+        let size = self.picker.font_size();
+        if size.width == 0 || size.height == 0 {
+            None
+        } else {
+            Some((size.width, size.height))
+        }
+    }
+
     /// Render media. Encodes/caches at `encode_area` (stable) but draws to
     /// `draw_area` (may be a visible/growing sub-rect) to avoid mid-scroll
     /// resize thrash while allowing reveal-as-you-scroll. Pass the same rect
@@ -64,16 +76,14 @@ impl ImageRenderer {
         encode_area: Rect,
         frame_index: usize,
     ) {
-        if draw_area.width < 2 || draw_area.height < 2 || media.frames.is_empty() {
-            return;
-        }
-        let index = frame_index.min(media.frames.len() - 1);
-        self.render_rgba_reveal(
+        self.render_media_reveal_with_resize(
             frame,
-            &format!("{key}#{index}"),
-            &media.frames[index],
+            key,
+            media,
             draw_area,
             encode_area,
+            frame_index,
+            Resize::Fit(None),
         );
     }
 
@@ -88,6 +98,52 @@ impl ImageRenderer {
         self.render_media_reveal(frame, key, media, area, area, frame_index);
     }
 
+    /// Render media cropped to fill the area (no letterboxing).
+    pub fn render_media_crop(
+        &mut self,
+        frame: &mut Frame<'_>,
+        key: &str,
+        media: &DecodedMedia,
+        area: Rect,
+        frame_index: usize,
+    ) {
+        self.render_media_reveal_with_resize(
+            frame,
+            key,
+            media,
+            area,
+            area,
+            frame_index,
+            Resize::Crop(None),
+        );
+    }
+
+    fn render_media_reveal_with_resize(
+        &mut self,
+        frame: &mut Frame<'_>,
+        key: &str,
+        media: &DecodedMedia,
+        draw_area: Rect,
+        encode_area: Rect,
+        frame_index: usize,
+        resize: Resize,
+    ) {
+        if draw_area.width < 2 || draw_area.height < 2 || media.frames.is_empty() {
+            return;
+        }
+        let index = frame_index.min(media.frames.len() - 1);
+        let crop = matches!(resize, Resize::Crop(_));
+        self.render_rgba_reveal_with_resize(
+            frame,
+            &format!("{key}#{index}"),
+            &media.frames[index],
+            draw_area,
+            encode_area,
+            resize,
+            crop,
+        );
+    }
+
     pub fn render_rgba_reveal(
         &mut self,
         frame: &mut Frame<'_>,
@@ -95,6 +151,27 @@ impl ImageRenderer {
         image: &RgbaImage,
         draw_area: Rect,
         encode_area: Rect,
+    ) {
+        self.render_rgba_reveal_with_resize(
+            frame,
+            key,
+            image,
+            draw_area,
+            encode_area,
+            Resize::Fit(None),
+            false,
+        );
+    }
+
+    fn render_rgba_reveal_with_resize(
+        &mut self,
+        frame: &mut Frame<'_>,
+        key: &str,
+        image: &RgbaImage,
+        draw_area: Rect,
+        encode_area: Rect,
+        resize: Resize,
+        crop: bool,
     ) {
         if draw_area.width < 2
             || draw_area.height < 2
@@ -110,6 +187,7 @@ impl ImageRenderer {
             width: encode_area.width,
             height: encode_area.height,
             frame: 0,
+            crop,
         };
         if !self.protocols.contains_key(&cache_key) {
             if self.protocols.len() > 72 {
@@ -119,7 +197,7 @@ impl ImageRenderer {
             match self.picker.new_protocol(
                 dynamic,
                 Size::new(encode_area.width, encode_area.height),
-                Resize::Fit(None),
+                resize,
             ) {
                 Ok(protocol) => {
                     self.protocols.insert(cache_key.clone(), protocol);
